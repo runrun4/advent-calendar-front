@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authMock, resetAuthMock } from './test/supabaseMock'
@@ -37,6 +37,9 @@ describe('App: パスワード再設定', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterEach(() => {
+    // leaveRecoveryRoute() は購読中の App に通知して再描画させるため、先にアンマウントする
+    // (setup.ts の cleanup はこのフック群より後に走る)
+    cleanup()
     leaveRecoveryRoute()
     captureRecoveryLinkFromUrl()
   })
@@ -176,6 +179,12 @@ describe('App: パスワード再設定', () => {
     // 再読込相当: 取り込み直しても再設定画面にはならない
     captureRecoveryLinkFromUrl()
     expect(window.sessionStorage.getItem('rr_password_recovery')).toBeNull()
+
+    // ログイン画面を離れて戻っても、完了の案内は再表示されない
+    await user.click(screen.getByRole('button', { name: /パスワードを忘れた方/ }))
+    await user.click(await screen.findByRole('button', { name: /ログインに戻る/ }))
+    expect(await screen.findByLabelText('メールアドレス')).toBeInTheDocument()
+    expect(screen.queryByText('新しいパスワードでログインしてください')).not.toBeInTheDocument()
   })
 
   it('キャンセルすると URL を / に戻し、サインアウトしてログイン画面へ進む', async () => {

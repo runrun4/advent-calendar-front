@@ -127,7 +127,8 @@ export function ResetPasswordPage({
         await logout('global')
       } catch (error) {
         console.error('signOut(global) failed', error)
-        // 通信できなくても、この端末のセッションだけは必ず消す
+        // global が失敗したら local を試す。ただし supabase-js の local もサーバーの /logout を呼ぶため、
+        // 通信できないときはセッションが残りうる(リカバリーの印は 60 分で無効になるので許容する)
         await logout('local')
       }
     } catch (error) {

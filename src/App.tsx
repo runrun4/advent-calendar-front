@@ -114,7 +114,11 @@ function App() {
         authView={authView}
         user={user}
         setPhase={setPhase}
-        setAuthView={setAuthView}
+        setAuthView={(view) => {
+          // ログイン画面を離れたら再設定完了の案内は消す(戻ったときに再表示しない)
+          if (view !== 'login') setLoginNotice(null)
+          setAuthView(view)
+        }}
         setUser={setUser}
         loginNotice={loginNotice}
       />
@@ -129,6 +133,7 @@ function App() {
       user={user}
       onUserUpdated={setUser}
       onLoggedOut={() => {
+        setLoginNotice(null)
         setUser(null)
         setAuthView('login')
         setPhase('auth')
