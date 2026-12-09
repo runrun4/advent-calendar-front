@@ -3,6 +3,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { getSession } from '../services/authService'
 import { supabase } from '../services/supabase'
 import { listEventMembers } from '../services/eventApi'
+import { useSignedUrlRefresh } from './useSignedUrlRefresh'
 import {
   addBoardItem,
   deleteBoardItem,
@@ -116,6 +117,9 @@ function sortItems(items: BoardItem[]): BoardItem[] {
 function nextZIndex(items: BoardItem[]): number {
   return items.reduce((max, item) => Math.max(max, item.zIndex), 0) + 1
 }
+
+/** PHOTO の Realtime イベントが続いたとき、API での再取得を 1 回にまとめる待ち時間(ms)。 */
+export const PHOTO_RELOAD_DEBOUNCE_MS = 300
 
 function channelTopic(eventId: string): string {
   return `board:${eventId}`
@@ -254,9 +258,31 @@ export function useBoard(eventId: string, refreshKey = 0) {
     }
   }, [eventId, refreshKey, loadBoard, loadMembers])
 
+  // 署名URLの期限切れ・読み込み失敗・画面復帰での取り直し(回数制限つき)。
+  const refreshBoard = useSignedUrlRefresh(() => loadBoard())
+
   useEffect(() => {
     let channel: RealtimeChannel | null = null
     let cancelled = false
+    let photoReloadTimer: ReturnType<typeof setTimeout> | null = null
+
+    // PHOTO の行は payload に imageUrl が無い(署名URLは API だけが返す)ので、
+    // Realtime の中身は描かず API から取り直す。旧API(公開URL)でも取り直すだけで害はない。
+    const schedulePhotoReload = () => {
+      if (photoReloadTimer !== null) return
+      photoReloadTimer = setTimeout(() => {
+        photoReloadTimer = null
+        if (cancelled) return
+        // 送信中の楽観的追加と二重に見えるので、終わるまで待つ。
+        if (pendingCountRef.current > 0) {
+          schedulePhotoReload()
+          return
+        }
+        void loadBoard().catch((reloadError) => {
+          console.error('board reload after photo event failed', reloadError)
+        })
+      }, PHOTO_RELOAD_DEBOUNCE_MS)
+    }
 
     const applyInsert = (row: BoardItemRow) => {
       if (ownClientItemIdsRef.current.has(row.client_item_id)) return
@@ -267,6 +293,15 @@ export function useBoard(eventId: string, refreshKey = 0) {
 
       knownIdsRef.current.add(item.id)
       setItems((current) => mergeItems(current, [item]))
+
+      if (item.kind === 'PHOTO') schedulePhotoReload()
+    }
+
+    const applyUpdate = (row: Partial<BoardItemRow>) => {
+      if (row.kind !== 'PHOTO') return
+      if (row.event_id && row.event_id !== eventId) return
+      if (row.id && removedIdsRef.current.has(row.id)) return
+      schedulePhotoReload()
     }
 
     const applyDelete = (row: Partial<BoardItemRow>) => {
@@ -298,6 +333,18 @@ export function useBoard(eventId: string, refreshKey = 0) {
           },
           (payload) => {
             applyInsert(payload.new as BoardItemRow)
+          },
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'board_items',
+            filter: `event_id=eq.${eventId}`,
+          },
+          (payload) => {
+            applyUpdate(payload.new as Partial<BoardItemRow>)
           },
         )
         .on(
@@ -342,6 +389,10 @@ export function useBoard(eventId: string, refreshKey = 0) {
 
     return () => {
       cancelled = true
+      if (photoReloadTimer !== null) {
+        clearTimeout(photoReloadTimer)
+        photoReloadTimer = null
+      }
       const activeChannel = channel
       channel = null
       if (activeChannel) {
@@ -487,5 +538,6 @@ export function useBoard(eventId: string, refreshKey = 0) {
     addPhoto,
     removeItem,
     clearError,
+    refreshBoard,
   }
 }
