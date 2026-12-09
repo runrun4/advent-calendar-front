@@ -99,8 +99,8 @@ export async function updatePassword(password: string): Promise<User> {
   return mapUser(data.user)
 }
 
-export async function logout(): Promise<void> {
-  const { error } = await supabase.auth.signOut()
+export async function logout(scope?: 'global' | 'local'): Promise<void> {
+  const { error } = await supabase.auth.signOut(scope ? { scope } : undefined)
   if (error) throw error
 }
 

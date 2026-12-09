@@ -9,13 +9,11 @@ import {
   isRecoverySession,
 } from '../../services/recoveryLink'
 import { supabase } from '../../services/supabase'
-import { getMe, mergeMeIntoUser } from '../../services/userApi'
-import type { User } from '../../types/user'
 import './AuthPage.css'
 
 type ResetPasswordPageProps = {
-  /** パスワード更新に成功し、ログイン状態になった */
-  onCompleted?: (user: User) => void
+  /** パスワード更新に成功し、セッションを終了した(ログインし直してもらう) */
+  onCompleted?: () => void
   /** リンクが無効なとき、再送(メール入力画面)へ進む */
   onRequestNewLink?: () => void
   onGoLogin?: () => void
@@ -116,20 +114,27 @@ export function ResetPasswordPage({
 
     setIsSubmitting(true)
     try {
-      const authUser = await updatePassword(password)
-      let nextUser = authUser
-      try {
-        nextUser = mergeMeIntoUser(authUser, await getMe())
-      } catch (error) {
-        // パスワード更新は成功しているので、プロフィール取得失敗でも進める
-        console.error('GET /v1/me failed', error)
-      }
-      onCompleted?.(nextUser)
+      await updatePassword(password)
     } catch (error) {
       setFormError(toAuthErrorMessage(error, 'パスワードの更新に失敗しました'))
-    } finally {
       setIsSubmitting(false)
+      return
     }
+    try {
+      // リカバリーの印(amr)は更新後もセッションに残るので、セッションを終わらせる。
+      // パスワード変更なので他の端末も含めてログアウトさせる。
+      try {
+        await logout('global')
+      } catch (error) {
+        console.error('signOut(global) failed', error)
+        // 通信できなくても、この端末のセッションだけは必ず消す
+        await logout('local')
+      }
+    } catch (error) {
+      console.error('signOut(local) failed', error)
+    }
+    setIsSubmitting(false)
+    onCompleted?.()
   }
 
   const handleCancel = async () => {

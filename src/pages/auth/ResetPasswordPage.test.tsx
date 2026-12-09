@@ -9,6 +9,7 @@ import {
 import {
   normalSessionResult,
   recoverySessionResult,
+  staleRecoverySessionResult,
 } from '../../test/recoverySession'
 import { ResetPasswordPage } from './ResetPasswordPage'
 
@@ -60,7 +61,8 @@ describe('ResetPasswordPage', () => {
     expect(authMock.updateUser).not.toHaveBeenCalled()
   })
 
-  it('更新に成功したら onCompleted を呼ぶ', async () => {
+  it('更新に成功したらセッションを全端末からサインアウトし、onCompleted を呼ぶ', async () => {
+    authMock.signOut.mockResolvedValue({ error: null })
     authMock.updateUser.mockResolvedValue({
       data: { user: { id: 'u1', email: 'a@example.com', user_metadata: { is_setup_complete: true } } },
       error: null,
@@ -71,7 +73,27 @@ describe('ResetPasswordPage', () => {
 
     await vi.waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1))
     expect(authMock.updateUser).toHaveBeenCalledWith({ password: 'password1' })
-    expect(onCompleted.mock.calls[0][0]).toMatchObject({ id: 'u1' })
+    expect(authMock.signOut).toHaveBeenCalledWith({ scope: 'global' })
+    // サインアウトしてから完了を通知する(更新後にリカバリーのセッションを残さない)
+    expect(authMock.signOut.mock.invocationCallOrder[0]).toBeLessThan(
+      onCompleted.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('全端末のサインアウトに失敗しても、この端末のセッションは必ず消す', async () => {
+    authMock.updateUser.mockResolvedValue({
+      data: { user: { id: 'u1', email: 'a@example.com', user_metadata: {} } },
+      error: null,
+    })
+    authMock.signOut
+      .mockResolvedValueOnce({ error: { message: 'network' } })
+      .mockResolvedValueOnce({ error: null })
+    const onCompleted = vi.fn()
+    render(<ResetPasswordPage onCompleted={onCompleted} />)
+    await fill('password1', 'password1')
+
+    await vi.waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1))
+    expect(authMock.signOut).toHaveBeenLastCalledWith({ scope: 'local' })
   })
 
   it('更新に失敗したら日本語のエラーを表示し onCompleted は呼ばない', async () => {
@@ -94,6 +116,18 @@ describe('ResetPasswordPage', () => {
     render(<ResetPasswordPage onRequestNewLink={onRequestNewLink} />)
 
     expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'メールを再送する' }))
+    expect(onRequestNewLink).toHaveBeenCalled()
+  })
+
+  it('古い recovery の印が残るセッション(再設定済みの端末)では、#type=recovery でも変更フォームを出さず再送導線を出す', async () => {
+    authMock.getSession.mockResolvedValue(staleRecoverySessionResult)
+    const onRequestNewLink = vi.fn()
+    const user = userEvent.setup()
+    render(<ResetPasswordPage onRequestNewLink={onRequestNewLink} />)
+
+    expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'メールを再送する' }))
     expect(onRequestNewLink).toHaveBeenCalled()
   })

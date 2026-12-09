@@ -106,12 +106,24 @@ export function hasRecoveryEventSeen(): boolean {
 }
 
 /**
+ * リカバリーの印(amr の recovery)を信用する期間(秒)。GoTrue はトークン更新のたびに
+ * セッションの amr を引き継ぐので、印はログアウトまで残る。リンクを開いた時刻
+ * (timestamp)がこの期間を過ぎた印は、変更フォームの根拠にしない。
+ */
+export const RECOVERY_MAX_AGE_SECONDS = 60 * 60
+
+/** 端末の時計のずれを許す幅(秒) */
+const CLOCK_SKEW_SECONDS = 5 * 60
+
+/**
  * セッションがリカバリーリンクで作られたものか。GoTrue はリカバリーで発行した
  * アクセストークンの amr に method=recovery を付ける。通常ログインのセッションには付かない。
  * 再読込後は PASSWORD_RECOVERY が再発行されないので、こちらで裏付ける。
+ * ただし印は更新後も残るため、timestamp が RECOVERY_MAX_AGE_SECONDS 以内のものだけ認める。
  */
 export function isRecoverySession(
   session: { access_token?: string } | null | undefined,
+  nowMs: number = Date.now(),
 ): boolean {
   const token = session?.access_token
   if (!token) return false
@@ -122,10 +134,18 @@ export function isRecoverySession(
     return (
       Array.isArray(amr) &&
       amr.some(
-        (entry) =>
-          typeof entry === 'object' &&
-          entry !== null &&
-          (entry as { method?: unknown }).method === 'recovery',
+        (entry) => {
+          if (typeof entry !== 'object' || entry === null) return false
+          const { method, timestamp } = entry as {
+            method?: unknown
+            timestamp?: unknown
+          }
+          if (method !== 'recovery' || typeof timestamp !== 'number') {
+            return false
+          }
+          const age = nowMs / 1000 - timestamp
+          return age <= RECOVERY_MAX_AGE_SECONDS && age >= -CLOCK_SKEW_SECONDS
+        },
       )
     )
   } catch {

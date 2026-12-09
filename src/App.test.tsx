@@ -9,6 +9,7 @@ import {
 import {
   normalSessionResult,
   recoverySessionResult,
+  staleRecoverySessionResult,
 } from './test/recoverySession'
 import App from './App'
 
@@ -138,7 +139,19 @@ describe('App: パスワード再設定', () => {
     expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
   })
 
-  it('更新が完了したら URL を / に戻し、アプリへ進む(再読込で再設定画面に戻らない)', async () => {
+  it('古い recovery の印が残るセッションに #type=recovery と手入力しても変更フォームは出ない', async () => {
+    open('/#type=recovery')
+    authMock.getSession.mockResolvedValue(staleRecoverySessionResult)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+
+    render(<App />)
+
+    expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'メールを再送する' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
+  it('更新が完了したらサインアウトして URL を / に戻し、ログイン画面で再ログインを促す(再読込で再設定画面に戻らない)', async () => {
     open('/auth/reset-password#access_token=x&type=recovery')
     authMock.getSession.mockResolvedValue(recovered)
     authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
@@ -146,6 +159,7 @@ describe('App: パスワード再設定', () => {
       data: { user: { id: 'u1', email: 'a@example.com', user_metadata: { is_setup_complete: true } } },
       error: null,
     })
+    authMock.signOut.mockResolvedValue({ error: null })
     const user = userEvent.setup()
     render(<App />)
 
@@ -153,7 +167,10 @@ describe('App: パスワード再設定', () => {
     await user.type(screen.getByLabelText('新しいパスワード(確認)'), 'password1')
     await user.click(screen.getByRole('button', { name: /パスワードを更新/ }))
 
-    expect(await screen.findByText('app-home')).toBeInTheDocument()
+    expect(await screen.findByLabelText('メールアドレス')).toBeInTheDocument()
+    expect(screen.getByText('新しいパスワードでログインしてください')).toBeInTheDocument()
+    expect(screen.queryByText('app-home')).not.toBeInTheDocument()
+    expect(authMock.signOut).toHaveBeenCalledWith({ scope: 'global' })
     expect(window.location.pathname).toBe('/')
     expect(window.location.hash).toBe('')
     // 再読込相当: 取り込み直しても再設定画面にはならない

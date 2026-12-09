@@ -17,6 +17,8 @@ type AuthPageProps = {
   onAuthenticated?: (user: User) => void
   onGoRegister?: () => void
   onGoForgotPassword?: () => void
+  /** ログイン画面の上部に出す案内(パスワード再設定の完了後など) */
+  notice?: string | null
 }
 
 /** 確認メールを再送できるようになるまでの秒数 */
@@ -33,6 +35,7 @@ export function AuthPage({
   onAuthenticated,
   onGoRegister,
   onGoForgotPassword,
+  notice,
 }: AuthPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -117,6 +120,12 @@ export function AuthPage({
             <br />
             できていますか？
           </h1>
+
+          {notice ? (
+            <p className="auth-page__message" role="status">
+              {notice}
+            </p>
+          ) : null}
 
           <div className="auth-page__fields">
             <div className="auth-page__field">

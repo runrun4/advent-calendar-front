@@ -13,6 +13,8 @@ import {
   subscribeRecovery,
 } from './services/recoveryLink'
 
+const PASSWORD_RESET_NOTICE = '新しいパスワードでログインしてください'
+
 function App() {
   const {
     user,
@@ -24,6 +26,9 @@ function App() {
 
   const [authView, setAuthView] =
     useState<AuthView>('login')
+
+  // ログイン画面の上部に出す案内(パスワード再設定の完了後など)
+  const [loginNotice, setLoginNotice] = useState<string | null>(null)
 
   const [showSplash, setShowSplash] =
     useState(true)
@@ -48,10 +53,12 @@ function App() {
     return (
       <ResetPasswordPage
         loggedIn={user != null}
-        onCompleted={(nextUser) => {
-          setUser(nextUser)
+        onCompleted={() => {
+          // 更新後はセッションを終了済み。新しいパスワードでログインし直してもらう
+          setUser(null)
           setAuthView('login')
-          setPhase(nextUser.isSetupComplete ? 'app' : 'setup')
+          setPhase('auth')
+          setLoginNotice(PASSWORD_RESET_NOTICE)
           leave()
         }}
         onRequestNewLink={() => {
@@ -109,6 +116,7 @@ function App() {
         setPhase={setPhase}
         setAuthView={setAuthView}
         setUser={setUser}
+        loginNotice={loginNotice}
       />
     )
   }

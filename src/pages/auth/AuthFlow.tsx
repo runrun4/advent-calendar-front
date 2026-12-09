@@ -15,6 +15,7 @@ type AuthFlowProps = {
   setPhase: (phase: AuthPhase) => void
   setAuthView: (view: AuthView) => void
   setUser: (user: User | null) => void
+  loginNotice?: string | null
 }
 
 export function AuthFlow({
@@ -24,6 +25,7 @@ export function AuthFlow({
   setPhase,
   setAuthView,
   setUser,
+  loginNotice,
 }: AuthFlowProps) {
   if (phase === 'splash') {
     return (
@@ -42,6 +44,7 @@ export function AuthFlow({
   if (phase === 'auth' && authView === 'login') {
     return (
       <AuthPage
+        notice={loginNotice}
         onAuthenticated={(nextUser) => {
           setUser(nextUser)
           setPhase('app')
