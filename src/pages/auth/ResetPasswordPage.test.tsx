@@ -6,6 +6,10 @@ import {
   captureRecoveryLinkFromUrl,
   leaveRecoveryRoute,
 } from '../../services/recoveryLink'
+import {
+  normalSessionResult,
+  recoverySessionResult,
+} from '../../test/recoverySession'
 import { ResetPasswordPage } from './ResetPasswordPage'
 
 vi.mock('../../services/supabase', async () => {
@@ -15,8 +19,6 @@ vi.mock('../../services/userApi', () => ({
   getMe: vi.fn().mockRejectedValue(new Error('no backend in test')),
   mergeMeIntoUser: vi.fn(),
 }))
-
-const recoverySession = { user: { id: 'u1' } }
 
 async function fill(password: string, confirm: string) {
   const user = userEvent.setup()
@@ -46,10 +48,7 @@ describe('ResetPasswordPage', () => {
   beforeEach(() => {
     resetAuthMock()
     openRecoveryLink()
-    authMock.getSession.mockResolvedValue({
-      data: { session: recoverySession },
-      error: null,
-    })
+    authMock.getSession.mockResolvedValue(recoverySessionResult)
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
 
@@ -97,6 +96,29 @@ describe('ResetPasswordPage', () => {
     expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'メールを再送する' }))
     expect(onRequestNewLink).toHaveBeenCalled()
+  })
+
+  it('ハッシュに type=recovery があっても、通常のセッションでは変更フォームを出さない', async () => {
+    // 手入力のハッシュ(access_token なし)+ 通常ログイン中のセッション
+    leaveRecoveryRoute()
+    window.history.replaceState(null, '', '/#type=recovery')
+    captureRecoveryLinkFromUrl()
+    authMock.getSession.mockResolvedValue(normalSessionResult)
+    render(<ResetPasswordPage loggedIn />)
+
+    expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
+  it('ハッシュに type=recovery があり PASSWORD_RECOVERY を受信したら変更フォームを出す', async () => {
+    // getSession は通常のセッションのまま(イベントが裏付け)
+    authMock.getSession.mockResolvedValue(normalSessionResult)
+    render(<ResetPasswordPage />)
+
+    const handler = authMock.onAuthStateChange.mock.calls[0][0]
+    act(() => handler('PASSWORD_RECOVERY', { user: { id: 'u1' } }))
+
+    expect(await screen.findByLabelText('新しいパスワード')).toBeInTheDocument()
   })
 
   it('通常のログイン中のセッションだけでは変更フォームを出さない', async () => {

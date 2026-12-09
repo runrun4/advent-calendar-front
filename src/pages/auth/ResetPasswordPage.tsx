@@ -2,8 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { toAuthErrorMessage } from '../../services/authErrors'
 import { getSession, logout, updatePassword } from '../../services/authService'
 import {
+  hasGenericLinkError,
   hasRecoveryEvidence,
+  hasRecoveryEventSeen,
   hasRecoveryLinkError,
+  isRecoverySession,
 } from '../../services/recoveryLink'
 import { supabase } from '../../services/supabase'
 import { getMe, mergeMeIntoUser } from '../../services/userApi'
@@ -40,9 +43,11 @@ export function ResetPasswordPage({
   const [linkStatus, setLinkStatus] = useState<LinkStatus>(
     hasRecoveryLinkError()
       ? 'invalid'
-      : hasRecoveryEvidence()
-        ? 'checking'
-        : 'direct',
+      : hasRecoveryEventSeen()
+        ? 'ready'
+        : hasRecoveryEvidence()
+          ? 'checking'
+          : 'direct',
   )
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -55,10 +60,11 @@ export function ResetPasswordPage({
     if (hasRecoveryLinkError()) return
     let cancelled = false
 
-    // 変更フォームを出してよいのは、リカバリーリンク経由と分かるときだけ。
-    // 通常のログイン中のセッションだけでは出さない(旧パスワードなしで変更できてしまう)。
-    // PASSWORD_RECOVERY はクライアント初期化時に既に発火済みのことがあるため、
-    // 購読に加えて、リンクの type=recovery を控えた印がある場合はセッション有無でも判定する。
+    // 変更フォームを出してよいのは、Supabase が本物のリカバリーと認めたときだけ。
+    //  - PASSWORD_RECOVERY の受信(URL のトークン検証・セッション保存の後に発行される)
+    //  - セッションのアクセストークンの amr に method=recovery がある(再読込後・取り逃がし対策)
+    // URL ハッシュの type=recovery は手で書けるので「確認中」にするだけで、証拠にしない。
+    // 通常のログイン中のセッションだけでも出さない(旧パスワードなしで変更できてしまう)。
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
@@ -76,7 +82,7 @@ export function ResetPasswordPage({
       .then((session) => {
         if (cancelled) return
         setLinkStatus((prev) =>
-          prev === 'ready' ? prev : session ? 'ready' : 'invalid',
+          prev === 'ready' || isRecoverySession(session) ? 'ready' : 'invalid',
         )
       })
       .catch(() => {
@@ -167,6 +173,40 @@ export function ResetPasswordPage({
               onClick={onGoLogin}
             >
               {loggedIn ? 'ホームに戻る' : 'ログインに戻る'}
+            </button>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (linkStatus === 'invalid' && hasGenericLinkError()) {
+    // 登録確認メールのリンク期限切れなども、ここに着地する。再設定のリンクとは限らない。
+    return (
+      <div className="auth-page">
+        <main className="auth-page__main">
+          <div className="auth-page__form">
+            <h1 className="auth-page__title">
+              リンクが
+              <br />
+              使えません
+            </h1>
+            <p className="auth-page__message" role="alert">
+              リンクの有効期限が切れているか、すでに使用された可能性があります。登録確認のメールだった場合は、ログイン画面から確認メールを再送できます。パスワードの再設定なら、もう一度メールを送信してください。
+            </p>
+            <button
+              type="button"
+              className="auth-page__submit"
+              onClick={onGoLogin}
+            >
+              ログインへ
+            </button>
+            <button
+              type="button"
+              className="auth-page__link"
+              onClick={onRequestNewLink}
+            >
+              パスワードの再設定メールを送る
             </button>
           </div>
         </main>

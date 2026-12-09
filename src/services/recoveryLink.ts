@@ -19,13 +19,24 @@ const RECOVERY_STORAGE_KEY = 'rr_password_recovery'
 type RecoveryLinkState = {
   /** `/auth/reset-password` を開いている */
   onResetPath: boolean
-  /** リカバリーで来た証拠がある(type=recovery、または PASSWORD_RECOVERY 受信) */
+  /**
+   * リカバリーリンクから来たかもしれない、という合図(ハッシュの type=recovery、
+   * 再読込用の印、PASSWORD_RECOVERY 受信)。URL は利用者が自由に書けるので、
+   * これだけでは変更フォームを出さない。「確認中」にして裏付けを待つためのもの。
+   */
   evidence: boolean
+  /** Supabase が PASSWORD_RECOVERY を発行した(クライアントがトークンを検証済み)。裏付けになる。 */
+  eventSeen: boolean
   /** メールのリンク自体が期限切れ・不正だった場合 true */
   linkError: boolean
 }
 
-const EMPTY: RecoveryLinkState = { onResetPath: false, evidence: false, linkError: false }
+const EMPTY: RecoveryLinkState = {
+  onResetPath: false,
+  evidence: false,
+  eventSeen: false,
+  linkError: false,
+}
 
 let state: RecoveryLinkState = EMPTY
 const listeners = new Set<() => void>()
@@ -65,6 +76,7 @@ export function captureRecoveryLinkFromUrl(): void {
   state = {
     onResetPath,
     evidence: hashRecovery || readStoredFlag(),
+    eventSeen: false,
     linkError,
   }
 }
@@ -83,10 +95,48 @@ export function hasRecoveryLinkError(): boolean {
   return state.linkError
 }
 
+/** 再設定画面以外(登録確認メールの期限切れ等)に着地したリンクエラーか */
+export function hasGenericLinkError(): boolean {
+  return state.linkError && !state.onResetPath
+}
+
+/** Supabase が PASSWORD_RECOVERY を発行済みか(URL の文字列ではない裏付け) */
+export function hasRecoveryEventSeen(): boolean {
+  return state.eventSeen
+}
+
+/**
+ * セッションがリカバリーリンクで作られたものか。GoTrue はリカバリーで発行した
+ * アクセストークンの amr に method=recovery を付ける。通常ログインのセッションには付かない。
+ * 再読込後は PASSWORD_RECOVERY が再発行されないので、こちらで裏付ける。
+ */
+export function isRecoverySession(
+  session: { access_token?: string } | null | undefined,
+): boolean {
+  const token = session?.access_token
+  if (!token) return false
+  try {
+    const payload = token.split('.')[1]
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
+    const amr = (JSON.parse(json) as { amr?: unknown }).amr
+    return (
+      Array.isArray(amr) &&
+      amr.some(
+        (entry) =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          (entry as { method?: unknown }).method === 'recovery',
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
 /** PASSWORD_RECOVERY を受信した。どの画面にいても再設定画面へ誘導する。 */
 export function markRecoveryEvent(): void {
   writeStoredFlag(true)
-  state = { ...state, evidence: true }
+  state = { ...state, evidence: true, eventSeen: true }
   listeners.forEach((listener) => listener())
 }
 

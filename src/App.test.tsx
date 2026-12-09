@@ -6,6 +6,10 @@ import {
   captureRecoveryLinkFromUrl,
   leaveRecoveryRoute,
 } from './services/recoveryLink'
+import {
+  normalSessionResult,
+  recoverySessionResult,
+} from './test/recoverySession'
 import App from './App'
 
 vi.mock('./services/supabase', async () => {
@@ -23,10 +27,8 @@ function open(url: string) {
   captureRecoveryLinkFromUrl()
 }
 
-const loggedIn = {
-  data: { session: { user: { id: 'u1' } } },
-  error: null,
-}
+const loggedIn = normalSessionResult
+const recovered = recoverySessionResult
 
 describe('App: パスワード再設定', () => {
   beforeEach(() => {
@@ -40,7 +42,7 @@ describe('App: パスワード再設定', () => {
 
   it('/auth/reset-password への再設定リンクは、スプラッシュを挟まず新パスワード入力を表示する', async () => {
     open('/auth/reset-password#access_token=x&type=recovery')
-    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getSession.mockResolvedValue(recovered)
     authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
 
     render(<App />)
@@ -69,7 +71,7 @@ describe('App: パスワード再設定', () => {
 
   it('Redirect URLs の外で / に着地した再設定リンク(type=recovery)でも再設定画面を表示する', async () => {
     open('/#access_token=x&refresh_token=y&type=recovery')
-    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getSession.mockResolvedValue(recovered)
     authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
 
     render(<App />)
@@ -77,12 +79,37 @@ describe('App: パスワード再設定', () => {
     expect(await screen.findByLabelText('新しいパスワード')).toBeInTheDocument()
   })
 
-  it('/ に期限切れエラー付きで着地しても、再送導線を表示する', async () => {
+  it('/ に期限切れエラー付きで着地したら、再設定専用ではない文言でログインと再設定の導線を出す', async () => {
     open('/#error=access_denied&error_code=otp_expired')
 
     render(<App />)
 
-    expect(await screen.findByRole('button', { name: 'メールを再送する' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'ログインへ' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'パスワードの再設定メールを送る' })).toBeInTheDocument()
+    expect(screen.getByText(/確認メールを再送できます/)).toBeInTheDocument()
+  })
+
+  it('通常のセッションで URL に #type=recovery と手入力しても変更フォームは出ない', async () => {
+    open('/#type=recovery')
+    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+
+    render(<App />)
+
+    // 確認の結果、リカバリーのセッションではないので無効扱い(フォームは出ない)
+    expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
+  it('偽の access_token を足した #type=recovery でも、通常のセッションなら変更フォームは出ない', async () => {
+    open('/#access_token=x&refresh_token=y&type=recovery')
+    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+
+    render(<App />)
+
+    expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
   })
 
   it('起動後に PASSWORD_RECOVERY を受信したら、どの画面からでも再設定画面へ切り替える', async () => {
@@ -113,7 +140,7 @@ describe('App: パスワード再設定', () => {
 
   it('更新が完了したら URL を / に戻し、アプリへ進む(再読込で再設定画面に戻らない)', async () => {
     open('/auth/reset-password#access_token=x&type=recovery')
-    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getSession.mockResolvedValue(recovered)
     authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
     authMock.updateUser.mockResolvedValue({
       data: { user: { id: 'u1', email: 'a@example.com', user_metadata: { is_setup_complete: true } } },
@@ -136,7 +163,7 @@ describe('App: パスワード再設定', () => {
 
   it('キャンセルすると URL を / に戻し、サインアウトしてログイン画面へ進む', async () => {
     open('/auth/reset-password#access_token=x&type=recovery')
-    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getSession.mockResolvedValue(recovered)
     authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
     authMock.signOut.mockResolvedValue({ error: null })
     const user = userEvent.setup()
