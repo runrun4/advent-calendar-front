@@ -42,6 +42,8 @@ type BoardCanvasProps = {
   /** true を返したアイテムだけタップで拾える(消しゴム用)。 */
   isItemPickable?: (item: BoardItem) => boolean
   onPickItem?: (item: BoardItem) => void
+  /** 画像の読み込みに失敗したとき(署名URLの期限切れなど)。呼び出し側で取り直す。 */
+  onImageError?: () => void
   /** 拾えないアイテムを半透明にして無効であることを示す。 */
   dimUnpickableItems?: boolean
   onBoardPointerDown?: (
@@ -146,6 +148,7 @@ function imageItemElements(
   viewBox: BoardViewBox,
   pickable: boolean,
   onPick: (() => void) | undefined,
+  onImageError?: () => void,
 ) {
   // scale はボード幅に対する比率。画像の縦横比は preserveAspectRatio で保つ。
   const size = payload.scale * viewBox.width
@@ -156,6 +159,7 @@ function imageItemElements(
       {payload.imageUrl ? (
         <image
           href={payload.imageUrl}
+          onError={onImageError}
           x={offset}
           y={offset}
           width={size}
@@ -204,6 +208,7 @@ export function BoardCanvas({
   draftSticker = null,
   isItemPickable,
   onPickItem,
+  onImageError,
   dimUnpickableItems = false,
   onBoardPointerDown,
   onBoardPointerMove,
@@ -279,7 +284,13 @@ export function BoardCanvas({
             >
               {item.kind === 'STROKE'
                 ? strokeElements(item, viewBox, pickable, onPick)
-                : imageItemElements(item.payload, viewBox, pickable, onPick)}
+                : imageItemElements(
+                    item.payload,
+                    viewBox,
+                    pickable,
+                    onPick,
+                    onImageError,
+                  )}
             </g>
           )
         })}

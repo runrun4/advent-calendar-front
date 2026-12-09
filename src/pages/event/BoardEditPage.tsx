@@ -11,6 +11,7 @@ import {
 import { BoardCanvas } from '../../components/board/BoardCanvas'
 import { Modal } from '../../components/common/Modal'
 import { useBoard } from '../../hooks/useBoard'
+import { useSignedUrlRefresh } from '../../hooks/useSignedUrlRefresh'
 import {
   BOARD_LIMITS,
   buildBoardFillPoints,
@@ -204,6 +205,7 @@ export function BoardEditPage({
     addSticker,
     addPhoto,
     removeItem,
+    refreshBoard,
   } = useBoard(eventId, refreshKey)
 
   const effectiveOrientation = orientation ?? boardOrientation
@@ -255,6 +257,14 @@ export function BoardEditPage({
       controller.abort()
     }
   }, [eventId])
+
+  // 署名URLの期限切れ対策。読み込み中表示を出さずに一覧だけ差し替える。
+  const refreshPhotos = useSignedUrlRefresh(
+    useCallback(async () => {
+      const result = await getEventBestShots(eventId)
+      setPhotos(result.shots ?? [])
+    }, [eventId]),
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -743,6 +753,7 @@ export function BoardEditPage({
           draftSticker={draftSticker}
           isItemPickable={activeTool === 'eraser' ? canDeleteItem : undefined}
           onPickItem={activeTool === 'eraser' ? handlePickItem : undefined}
+          onImageError={refreshBoard}
           dimUnpickableItems={activeTool === 'eraser'}
           onBoardPointerDown={handlePointerDown}
           onBoardPointerMove={handlePointerMove}
@@ -944,6 +955,7 @@ export function BoardEditPage({
                     <img
                       src={shot.imageUrl}
                       alt={`${shot.user.displayName}のベストショット`}
+                      onError={refreshPhotos}
                     />
                   ) : (
                     <span
