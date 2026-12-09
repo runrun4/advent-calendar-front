@@ -37,7 +37,7 @@ Secret 未設定の間はワークフローのデプロイステップが失敗�
 
 ## PRプレビュー（マージ前の実装確認）
 
-`develop` 宛ての PR を作成・更新すると、[.github/workflows/deploy-preview.yml](../.github/workflows/deploy-preview.yml) がプレビューURLへデプロイし、**PRコメントでURLを知らせる**。検査（ci.yml）成功後にだけ動く。マージ前の実装をスマホ含む誰でも確認できる。本番URLには影響しないが、ビルドは本番と同じ `.env.production`（本番API）を使う。
+`develop` 宛ての PR を作成・更新すると、[.github/workflows/deploy-preview.yml](../.github/workflows/deploy-preview.yml) がプレビューURLへデプロイし、**PRコメントでURLを知らせる**。検査（ci.yml）成功後にだけ動く。プレビューのブランチ別名は PR 番号から作る（`pr-<番号>`。ブランチ名が `main` でも本番に出ない）。本番デプロイ（deploy.yml）は `develop` の ref でだけ動く（手動実行でも同じ）。マージ前の実装をスマホ含む誰でも確認できる。本番URLには影響しないが、ビルドは本番と同じ `.env.production`（本番API）を使う。
 
 ## 手動デプロイ手順
 

@@ -40,4 +40,6 @@ jobs:
           name: dist
           path: dist
           if-no-files-found: error
+          # 注意: 既定ではドットファイル(public/.well-known/ 等)は含まれない。
+          # 必要になったら include-hidden-files: true を付けること。
           retention-days: 3

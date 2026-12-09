@@ -19,6 +19,8 @@ jobs:
 
   deploy:
     needs: ci
+    # 手動実行(workflow_dispatch)でも develop 以外の ref は本番へ出さない。
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
