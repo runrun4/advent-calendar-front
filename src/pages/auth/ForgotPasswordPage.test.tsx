@@ -23,14 +23,21 @@ describe('ForgotPasswordPage', () => {
     authMock.resetPasswordForEmail.mockResolvedValue({ data: {}, error: null })
   })
 
-  it('登録の有無に関わらず同じ文言を表示する', async () => {
-    const first = await submit('registered@example.com')
-    first.view.unmount()
-    // 未登録でも Supabase は同じ成功応答を返す
-    const second = await submit('nobody@example.com')
+  it('登録済みアドレスへの頻度制限(429)でも、成功時と同じ文言とクールダウンを表示する', async () => {
+    const ok = await submit('nobody@example.com')
+    ok.view.unmount()
 
-    expect(first.text).toContain('メールを送りました')
-    expect(second.text).toBe(first.text)
+    // 登録済みのアドレスだけ、直近の申請で宛先ごとの頻度制限が返る
+    authMock.resetPasswordForEmail.mockResolvedValue({
+      data: null,
+      error: { message: 'email rate limit exceeded', code: 'over_email_send_rate_limit', status: 429 },
+    })
+    const limited = await submit('registered@example.com')
+
+    expect(ok.text).toContain('メールを送りました')
+    expect(limited.text).toBe(ok.text)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /再送まで/ })).toBeDisabled()
   })
 
   it('アプリの /auth/reset-password へ戻る redirectTo を渡す', async () => {
@@ -59,16 +66,17 @@ describe('ForgotPasswordPage', () => {
     expect(authMock.resetPasswordForEmail).not.toHaveBeenCalled()
   })
 
-  it('レート制限は日本語で表示する', async () => {
+  it('頻度制限以外のエラーは日本語で表示する', async () => {
     authMock.resetPasswordForEmail.mockResolvedValue({
       data: null,
-      error: { message: 'email rate limit exceeded', code: 'over_email_send_rate_limit' },
+      error: { message: 'too many requests', code: 'over_request_rate_limit', status: 429 },
     })
     const user = userEvent.setup()
     render(<ForgotPasswordPage />)
     await user.type(screen.getByLabelText('メールアドレス'), 'a@example.com')
     await user.click(screen.getByRole('button', { name: 'メールを送る →' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('上限')
+    expect(await screen.findByRole('alert')).toHaveTextContent('操作が多すぎます')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })

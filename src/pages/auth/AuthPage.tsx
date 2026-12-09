@@ -1,6 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import { loginWithEmailPassword } from '../../services/authService'
-import { toAuthErrorMessage } from '../../services/authErrors'
+import { useCooldown } from '../../hooks/useCooldown'
+import {
+  loginWithEmailPassword,
+  resendSignupConfirmation,
+} from '../../services/authService'
+import {
+  isEmailNotConfirmed,
+  isEmailSendRateLimit,
+  toAuthErrorMessage,
+} from '../../services/authErrors'
 import { getMe, mergeMeIntoUser } from '../../services/userApi'
 import type { User } from '../../types/user'
 import './AuthPage.css'
@@ -10,6 +18,12 @@ type AuthPageProps = {
   onGoRegister?: () => void
   onGoForgotPassword?: () => void
 }
+
+/** 確認メールを再送できるようになるまでの秒数 */
+const RESEND_COOLDOWN_SECONDS = 60
+
+const RESEND_NOTICE =
+  '確認メールを再送しました。届かないときは迷惑メールフォルダもご確認ください。'
 
 function isValidEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
@@ -26,10 +40,38 @@ export function AuthPage({
   const [emailError, setEmailError] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  // メール未確認でログインできなかったとき、確認メールの再送を案内する
+  const [needsConfirmation, setNeedsConfirmation] = useState(false)
+  const [resendNotice, setResendNotice] = useState<string | null>(null)
+  const [isResending, setIsResending] = useState(false)
+  const { remaining: cooldown, start: startCooldown } = useCooldown()
+
+  const handleResend = async () => {
+    if (isResending || cooldown > 0) return
+    setFormError(null)
+    setIsResending(true)
+    try {
+      await resendSignupConfirmation(email)
+      setResendNotice(RESEND_NOTICE)
+      startCooldown(RESEND_COOLDOWN_SECONDS)
+    } catch (error) {
+      // 頻度制限は成功と同じ表示にする(アカウントの有無を漏らさない)
+      if (isEmailSendRateLimit(error)) {
+        setResendNotice(RESEND_NOTICE)
+        startCooldown(RESEND_COOLDOWN_SECONDS)
+      } else {
+        setFormError(toAuthErrorMessage(error, '再送に失敗しました'))
+      }
+    } finally {
+      setIsResending(false)
+    }
+  }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     setFormError(null)
+    setNeedsConfirmation(false)
+    setResendNotice(null)
 
     const nextEmailError = !email.trim()
       ? 'このフィールドに入力してください'
@@ -59,6 +101,7 @@ export function AuthPage({
       }
       onAuthenticated?.(nextUser)
     } catch (error) {
+      setNeedsConfirmation(isEmailNotConfirmed(error))
       setFormError(toAuthErrorMessage(error, 'ログインに失敗しました'))
     } finally {
       setIsSubmitting(false)
@@ -139,6 +182,28 @@ export function AuthPage({
           >
             {isSubmitting ? 'ログイン中…' : 'ログイン →'}
           </button>
+
+          {needsConfirmation ? (
+            <>
+              {resendNotice ? (
+                <p className="auth-page__message" role="status">
+                  {resendNotice}
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className="auth-page__link"
+                onClick={handleResend}
+                disabled={isResending || isSubmitting || cooldown > 0}
+              >
+                {isResending
+                  ? '送信中…'
+                  : cooldown > 0
+                    ? `再送まで ${cooldown} 秒`
+                    : '確認メールを再送'}
+              </button>
+            </>
+          ) : null}
 
           <button
             type="button"

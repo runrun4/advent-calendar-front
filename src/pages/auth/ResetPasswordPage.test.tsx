@@ -1,7 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authMock, resetAuthMock } from '../../test/supabaseMock'
+import {
+  captureRecoveryLinkFromUrl,
+  leaveRecoveryRoute,
+} from '../../services/recoveryLink'
 import { ResetPasswordPage } from './ResetPasswordPage'
 
 vi.mock('../../services/supabase', async () => {
@@ -21,9 +25,27 @@ async function fill(password: string, confirm: string) {
   await user.click(screen.getByRole('button', { name: /パスワードを更新/ }))
 }
 
+function openRecoveryLink() {
+  window.history.replaceState(null, '', '/auth/reset-password#access_token=x&type=recovery')
+  captureRecoveryLinkFromUrl()
+}
+
+/** リカバリーリンクを経由せず、URL だけで開いた状態 */
+function openWithoutRecoveryLink(path = '/auth/reset-password') {
+  leaveRecoveryRoute()
+  window.history.replaceState(null, '', path)
+  captureRecoveryLinkFromUrl()
+}
+
 describe('ResetPasswordPage', () => {
+  afterEach(() => {
+    leaveRecoveryRoute()
+    captureRecoveryLinkFromUrl()
+  })
+
   beforeEach(() => {
     resetAuthMock()
+    openRecoveryLink()
     authMock.getSession.mockResolvedValue({
       data: { session: recoverySession },
       error: null,
@@ -75,5 +97,69 @@ describe('ResetPasswordPage', () => {
     expect(await screen.findByText(/有効期限が切れている/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'メールを再送する' }))
     expect(onRequestNewLink).toHaveBeenCalled()
+  })
+
+  it('通常のログイン中のセッションだけでは変更フォームを出さない', async () => {
+    openWithoutRecoveryLink()
+    // getSession には通常のセッションがある
+    render(<ResetPasswordPage loggedIn />)
+
+    expect(await screen.findByText(/再設定リンクから開いてください/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'ホームに戻る' })).toBeInTheDocument()
+  })
+
+  it('リンクを経由せず開いたとき、戻るボタンで onGoLogin を呼ぶ', async () => {
+    openWithoutRecoveryLink()
+    const onGoLogin = vi.fn()
+    const user = userEvent.setup()
+    render(<ResetPasswordPage onGoLogin={onGoLogin} />)
+
+    await user.click(await screen.findByRole('button', { name: 'ログインに戻る' }))
+    expect(onGoLogin).toHaveBeenCalled()
+  })
+
+  it('証拠がなくても PASSWORD_RECOVERY を受信したら変更フォームを出す', async () => {
+    openWithoutRecoveryLink()
+    authMock.getSession.mockResolvedValue({ data: { session: null }, error: null })
+    render(<ResetPasswordPage />)
+    await screen.findByText(/再設定リンクから開いてください/)
+
+    const handler = authMock.onAuthStateChange.mock.calls[0][0]
+    act(() => handler('PASSWORD_RECOVERY', { user: { id: 'u1' } }))
+
+    expect(await screen.findByLabelText('新しいパスワード')).toBeInTheDocument()
+  })
+
+  it('PASSWORD_RECOVERY 以外のイベントでは変更フォームを出さない', async () => {
+    openWithoutRecoveryLink()
+    render(<ResetPasswordPage />)
+    await screen.findByText(/再設定リンクから開いてください/)
+
+    const handler = authMock.onAuthStateChange.mock.calls[0][0]
+    act(() => handler('SIGNED_IN', { user: { id: 'u1' } }))
+
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
+  it('リンクが期限切れ(クエリの error_code)なら変更フォームを出さず再送導線を出す', async () => {
+    openWithoutRecoveryLink('/auth/reset-password?error_code=otp_expired')
+    render(<ResetPasswordPage />)
+
+    expect(await screen.findByRole('button', { name: 'メールを再送する' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
+  it('キャンセルはサインアウトして onCancel を呼ぶ', async () => {
+    authMock.signOut.mockResolvedValue({ error: null })
+    const onCancel = vi.fn()
+    const user = userEvent.setup()
+    render(<ResetPasswordPage onCancel={onCancel} />)
+
+    await user.click(await screen.findByRole('button', { name: 'キャンセル' }))
+
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1))
+    expect(authMock.signOut).toHaveBeenCalled()
+    expect(authMock.updateUser).not.toHaveBeenCalled()
   })
 })

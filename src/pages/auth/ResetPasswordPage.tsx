@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { toAuthErrorMessage } from '../../services/authErrors'
-import { getSession, updatePassword } from '../../services/authService'
-import { hasRecoveryLinkError } from '../../services/recoveryLink'
+import { getSession, logout, updatePassword } from '../../services/authService'
+import {
+  hasRecoveryEvidence,
+  hasRecoveryLinkError,
+} from '../../services/recoveryLink'
 import { supabase } from '../../services/supabase'
 import { getMe, mergeMeIntoUser } from '../../services/userApi'
 import type { User } from '../../types/user'
@@ -13,17 +16,33 @@ type ResetPasswordPageProps = {
   /** リンクが無効なとき、再送(メール入力画面)へ進む */
   onRequestNewLink?: () => void
   onGoLogin?: () => void
+  /** 変更をやめる(リカバリーセッションはサインアウトされる) */
+  onCancel?: () => void
+  /** 通常のログイン中か(リンク以外で開いたときの戻り先の文言に使う) */
+  loggedIn?: boolean
 }
 
-type LinkStatus = 'checking' | 'ready' | 'invalid'
+/**
+ * checking: リカバリーリンク経由。セッションを確認中
+ * ready: 変更フォームを出してよい
+ * invalid: リンクの期限切れ・使用済み
+ * direct: リカバリーリンクを経由せず開いた(変更フォームは出さない)
+ */
+type LinkStatus = 'checking' | 'ready' | 'invalid' | 'direct'
 
 export function ResetPasswordPage({
   onCompleted,
   onRequestNewLink,
   onGoLogin,
+  onCancel,
+  loggedIn = false,
 }: ResetPasswordPageProps) {
   const [linkStatus, setLinkStatus] = useState<LinkStatus>(
-    hasRecoveryLinkError() ? 'invalid' : 'checking',
+    hasRecoveryLinkError()
+      ? 'invalid'
+      : hasRecoveryEvidence()
+        ? 'checking'
+        : 'direct',
   )
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -36,13 +55,22 @@ export function ResetPasswordPage({
     if (hasRecoveryLinkError()) return
     let cancelled = false
 
+    // 変更フォームを出してよいのは、リカバリーリンク経由と分かるときだけ。
+    // 通常のログイン中のセッションだけでは出さない(旧パスワードなしで変更できてしまう)。
     // PASSWORD_RECOVERY はクライアント初期化時に既に発火済みのことがあるため、
-    // イベントの購読に加えて、現在のセッション有無でも判定する。
+    // 購読に加えて、リンクの type=recovery を控えた印がある場合はセッション有無でも判定する。
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY' && !cancelled) setLinkStatus('ready')
     })
+
+    if (!hasRecoveryEvidence()) {
+      return () => {
+        cancelled = true
+        subscription.unsubscribe()
+      }
+    }
 
     getSession()
       .then((session) => {
@@ -98,6 +126,16 @@ export function ResetPasswordPage({
     }
   }
 
+  const handleCancel = async () => {
+    try {
+      await logout()
+    } catch (error) {
+      // サインアウトに失敗しても画面は抜ける(リカバリーセッションはいずれ期限切れになる)
+      console.error('signOut failed', error)
+    }
+    onCancel?.()
+  }
+
   if (linkStatus === 'checking') {
     return (
       <div className="auth-page">
@@ -105,6 +143,32 @@ export function ResetPasswordPage({
           <p className="auth-page__message" role="status">
             確認しています…
           </p>
+        </main>
+      </div>
+    )
+  }
+
+  if (linkStatus === 'direct') {
+    return (
+      <div className="auth-page">
+        <main className="auth-page__main">
+          <div className="auth-page__form">
+            <h1 className="auth-page__title">
+              パスワードの
+              <br />
+              再設定
+            </h1>
+            <p className="auth-page__message" role="alert">
+              パスワードの再設定は、メールに届いた再設定リンクから開いてください。
+            </p>
+            <button
+              type="button"
+              className="auth-page__submit"
+              onClick={onGoLogin}
+            >
+              {loggedIn ? 'ホームに戻る' : 'ログインに戻る'}
+            </button>
+          </div>
         </main>
       </div>
     )
@@ -216,6 +280,15 @@ export function ResetPasswordPage({
             disabled={isSubmitting}
           >
             {isSubmitting ? '更新中…' : 'パスワードを更新 →'}
+          </button>
+
+          <button
+            type="button"
+            className="auth-page__link"
+            onClick={handleCancel}
+            disabled={isSubmitting}
+          >
+            キャンセル
           </button>
         </form>
       </main>

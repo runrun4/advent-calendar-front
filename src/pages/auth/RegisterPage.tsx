@@ -3,7 +3,8 @@ import {
   registerWithEmailPassword,
   resendSignupConfirmation,
 } from '../../services/authService'
-import { toAuthErrorMessage } from '../../services/authErrors'
+import { useCooldown } from '../../hooks/useCooldown'
+import { isEmailSendRateLimit, toAuthErrorMessage } from '../../services/authErrors'
 import type { User } from '../../types/user'
 import './AuthPage.css'
 
@@ -11,6 +12,12 @@ type RegisterPageProps = {
   onRegistered?: (user: User) => void
   onGoLogin?: () => void
 }
+
+/** 確認メールを再送できるようになるまでの秒数(登録時の送信から数える) */
+const RESEND_COOLDOWN_SECONDS = 60
+
+const RESEND_NOTICE =
+  '確認メールを再送しました。届かないときは迷惑メールフォルダもご確認ください。'
 
 function isValidEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
@@ -26,16 +33,24 @@ export function RegisterPage({ onRegistered, onGoLogin }: RegisterPageProps) {
   // メール確認が有効なとき、確認メールを送った宛先
   const [pendingEmail, setPendingEmail] = useState<string | null>(null)
   const [resendNotice, setResendNotice] = useState<string | null>(null)
+  const { remaining: cooldown, start: startCooldown } = useCooldown()
 
   const handleResend = async () => {
-    if (!pendingEmail || isSubmitting) return
+    if (!pendingEmail || isSubmitting || cooldown > 0) return
     setFormError(null)
     setResendNotice(null)
     setIsSubmitting(true)
     try {
       await resendSignupConfirmation(pendingEmail)
-      setResendNotice('確認メールを再送しました。')
+      setResendNotice(RESEND_NOTICE)
+      startCooldown(RESEND_COOLDOWN_SECONDS)
     } catch (error) {
+      // 頻度制限は未確認のアドレスにだけ返るので、成功と同じ表示にする(アカウントの有無を漏らさない)
+      if (isEmailSendRateLimit(error)) {
+        setResendNotice(RESEND_NOTICE)
+        startCooldown(RESEND_COOLDOWN_SECONDS)
+        return
+      }
       setFormError(toAuthErrorMessage(error, '再送に失敗しました'))
     } finally {
       setIsSubmitting(false)
@@ -68,6 +83,7 @@ export function RegisterPage({ onRegistered, onGoLogin }: RegisterPageProps) {
       const result = await registerWithEmailPassword(email, password)
       if (result.status === 'confirmation_required') {
         setPendingEmail(result.email)
+        startCooldown(RESEND_COOLDOWN_SECONDS)
         return
       }
       onRegistered?.(result.user)
@@ -106,9 +122,13 @@ export function RegisterPage({ onRegistered, onGoLogin }: RegisterPageProps) {
               type="button"
               className="auth-page__submit"
               onClick={handleResend}
-              disabled={isSubmitting}
+              disabled={isSubmitting || cooldown > 0}
             >
-              {isSubmitting ? '送信中…' : '確認メールを再送'}
+              {isSubmitting
+                ? '送信中…'
+                : cooldown > 0
+                  ? `再送まで ${cooldown} 秒`
+                  : '確認メールを再送'}
             </button>
             <button
               type="button"

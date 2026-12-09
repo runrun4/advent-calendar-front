@@ -6,6 +6,7 @@ import {
   getSession,
   mapUser,
 } from '../services/authService'
+import { markRecoveryEvent } from '../services/recoveryLink'
 import { supabase } from '../services/supabase'
 
 export type AuthPhase = 'splash' | 'auth' | 'setup' | 'app'
@@ -52,7 +53,9 @@ export function useAuth() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(
-      (_event: AuthChangeEvent, session: Session | null) => {
+      (event: AuthChangeEvent, session: Session | null) => {
+        // どの URL に着地しても、リカバリーリンクなら再設定画面へ誘導する
+        if (event === 'PASSWORD_RECOVERY') markRecoveryEvent()
         if (!session?.user) {
           setUser(null)
           return

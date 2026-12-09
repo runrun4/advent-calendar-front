@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { AppHome } from './pages/app/AppHome'
 import {
@@ -10,6 +10,7 @@ import { SplashScreen } from './pages/auth/SplashScreen'
 import {
   isRecoveryRoute,
   leaveRecoveryRoute,
+  subscribeRecovery,
 } from './services/recoveryLink'
 
 function App() {
@@ -28,7 +29,8 @@ function App() {
     useState(true)
 
   // パスワード再設定メールのリンクから開かれた場合
-  const [isRecovering, setIsRecovering] = useState(isRecoveryRoute)
+  // 再設定リンクがどの URL に着地しても(PASSWORD_RECOVERY を受けたら)再設定画面へ
+  const isRecovering = useSyncExternalStore(subscribeRecovery, isRecoveryRoute)
 
   if (!isBootstrapped) {
     return null
@@ -41,11 +43,11 @@ function App() {
   if (isRecovering) {
     const leave = () => {
       leaveRecoveryRoute()
-      setIsRecovering(false)
       setShowSplash(false)
     }
     return (
       <ResetPasswordPage
+        loggedIn={user != null}
         onCompleted={(nextUser) => {
           setUser(nextUser)
           setAuthView('login')
@@ -57,9 +59,16 @@ function App() {
           setPhase('auth')
           leave()
         }}
-        onGoLogin={() => {
+        onCancel={() => {
+          // リカバリーセッションのままログイン状態にしない
+          setUser(null)
           setAuthView('login')
           setPhase('auth')
+          leave()
+        }}
+        onGoLogin={() => {
+          setAuthView('login')
+          setPhase(user ? 'app' : 'auth')
           leave()
         }}
       />

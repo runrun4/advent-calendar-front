@@ -1,28 +1,46 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authMock, resetAuthMock } from './test/supabaseMock'
-import { captureRecoveryLinkFromUrl } from './services/recoveryLink'
+import {
+  captureRecoveryLinkFromUrl,
+  leaveRecoveryRoute,
+} from './services/recoveryLink'
 import App from './App'
 
 vi.mock('./services/supabase', async () => {
   return (await import('./test/supabaseMock')).supabaseModule
 })
+vi.mock('./services/userApi', () => ({
+  getMe: vi.fn().mockRejectedValue(new Error('no backend in test')),
+  mergeMeIntoUser: vi.fn(),
+}))
 vi.mock('./pages/app/AppHome', () => ({ AppHome: () => <div>app-home</div> }))
 
-describe('App: /auth/reset-password への直接アクセス', () => {
-  beforeEach(() => resetAuthMock())
+function open(url: string) {
+  leaveRecoveryRoute()
+  window.history.replaceState(null, '', url)
+  captureRecoveryLinkFromUrl()
+}
+
+const loggedIn = {
+  data: { session: { user: { id: 'u1' } } },
+  error: null,
+}
+
+describe('App: パスワード再設定', () => {
+  beforeEach(() => {
+    resetAuthMock()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
   afterEach(() => {
-    window.history.replaceState(null, '', '/')
+    leaveRecoveryRoute()
     captureRecoveryLinkFromUrl()
   })
 
-  it('スプラッシュを挟まず新パスワード入力を表示する', async () => {
-    window.history.replaceState(null, '', '/auth/reset-password#access_token=x&type=recovery')
-    captureRecoveryLinkFromUrl()
-    authMock.getSession.mockResolvedValue({
-      data: { session: { user: { id: 'u1' } } },
-      error: null,
-    })
+  it('/auth/reset-password への再設定リンクは、スプラッシュを挟まず新パスワード入力を表示する', async () => {
+    open('/auth/reset-password#access_token=x&type=recovery')
+    authMock.getSession.mockResolvedValue(loggedIn)
     authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
 
     render(<App />)
@@ -30,16 +48,104 @@ describe('App: /auth/reset-password への直接アクセス', () => {
     expect(await screen.findByLabelText('新しいパスワード')).toBeInTheDocument()
   })
 
+  it('通常のログイン中に /auth/reset-password を直接開いても変更フォームは出ない', async () => {
+    open('/auth/reset-password')
+    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+
+    render(<App />)
+
+    expect(await screen.findByText(/再設定リンクから開いてください/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
   it('リンクが期限切れ(ハッシュに error)なら再送導線を表示する', async () => {
-    window.history.replaceState(
-      null,
-      '',
-      '/auth/reset-password#error=access_denied&error_code=otp_expired',
-    )
-    captureRecoveryLinkFromUrl()
+    open('/auth/reset-password#error=access_denied&error_code=otp_expired')
 
     render(<App />)
 
     expect(await screen.findByRole('button', { name: 'メールを再送する' })).toBeInTheDocument()
+  })
+
+  it('Redirect URLs の外で / に着地した再設定リンク(type=recovery)でも再設定画面を表示する', async () => {
+    open('/#access_token=x&refresh_token=y&type=recovery')
+    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+
+    render(<App />)
+
+    expect(await screen.findByLabelText('新しいパスワード')).toBeInTheDocument()
+  })
+
+  it('/ に期限切れエラー付きで着地しても、再送導線を表示する', async () => {
+    open('/#error=access_denied&error_code=otp_expired')
+
+    render(<App />)
+
+    expect(await screen.findByRole('button', { name: 'メールを再送する' })).toBeInTheDocument()
+  })
+
+  it('起動後に PASSWORD_RECOVERY を受信したら、どの画面からでも再設定画面へ切り替える', async () => {
+    open('/')
+    render(<App />)
+    // スプラッシュ(再設定ではない)
+    await vi.waitFor(() => expect(authMock.onAuthStateChange).toHaveBeenCalled())
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+
+    // 取り込み済みのリカバリーセッション
+    authMock.getSession.mockResolvedValue(loggedIn)
+    const handler = authMock.onAuthStateChange.mock.calls[0][0]
+    act(() => handler('PASSWORD_RECOVERY', { user: { id: 'u1' } }))
+
+    expect(await screen.findByLabelText('新しいパスワード')).toBeInTheDocument()
+  })
+
+  it('PASSWORD_RECOVERY 以外のイベントでは再設定画面に切り替えない', async () => {
+    open('/')
+    render(<App />)
+    await vi.waitFor(() => expect(authMock.onAuthStateChange).toHaveBeenCalled())
+
+    const handler = authMock.onAuthStateChange.mock.calls[0][0]
+    act(() => handler('SIGNED_IN', { user: { id: 'u1' } }))
+
+    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument()
+  })
+
+  it('更新が完了したら URL を / に戻し、アプリへ進む(再読込で再設定画面に戻らない)', async () => {
+    open('/auth/reset-password#access_token=x&type=recovery')
+    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    authMock.updateUser.mockResolvedValue({
+      data: { user: { id: 'u1', email: 'a@example.com', user_metadata: { is_setup_complete: true } } },
+      error: null,
+    })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.type(await screen.findByLabelText('新しいパスワード'), 'password1')
+    await user.type(screen.getByLabelText('新しいパスワード(確認)'), 'password1')
+    await user.click(screen.getByRole('button', { name: /パスワードを更新/ }))
+
+    expect(await screen.findByText('app-home')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.hash).toBe('')
+    // 再読込相当: 取り込み直しても再設定画面にはならない
+    captureRecoveryLinkFromUrl()
+    expect(window.sessionStorage.getItem('rr_password_recovery')).toBeNull()
+  })
+
+  it('キャンセルすると URL を / に戻し、サインアウトしてログイン画面へ進む', async () => {
+    open('/auth/reset-password#access_token=x&type=recovery')
+    authMock.getSession.mockResolvedValue(loggedIn)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    authMock.signOut.mockResolvedValue({ error: null })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'キャンセル' }))
+
+    expect(await screen.findByLabelText('メールアドレス')).toBeInTheDocument()
+    expect(authMock.signOut).toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/')
   })
 })

@@ -47,11 +47,13 @@ export function toAuthErrorMessage(error: unknown, fallback: string): string {
     if (m.includes('invalid login credentials')) {
       return CODE_MESSAGES.invalid_credentials
     }
-    if (m.includes('weak') || m.includes('password should be')) {
-      return CODE_MESSAGES.weak_password
-    }
+    // "should be different from the old password" は "password should be" にも
+    // 一致するので、weak より先に判定する。
     if (m.includes('should be different from the old password')) {
       return CODE_MESSAGES.same_password
+    }
+    if (m.includes('weak') || m.includes('password should be')) {
+      return CODE_MESSAGES.weak_password
     }
     if (m.includes('already registered')) return CODE_MESSAGES.user_already_exists
     if (m.includes('email not confirmed')) return CODE_MESSAGES.email_not_confirmed
@@ -62,4 +64,23 @@ export function toAuthErrorMessage(error: unknown, fallback: string): string {
     if (/[぀-ヿ一-鿿]/.test(message)) return message
   }
   return fallback
+}
+
+/**
+ * 宛先ごとのメール送信頻度制限か。この結果の違いでアカウントの有無が分かってしまうので、
+ * メール送信系の画面では「送信済み」と同じ扱いにする。
+ */
+export function isEmailSendRateLimit(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, message } = error as AuthErrorLike
+  if (code === 'over_email_send_rate_limit') return true
+  return typeof message === 'string' && message.toLowerCase().includes('email rate limit')
+}
+
+/** ログイン時の「メール未確認」エラーか */
+export function isEmailNotConfirmed(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, message } = error as AuthErrorLike
+  if (code === 'email_not_confirmed') return true
+  return typeof message === 'string' && message.toLowerCase().includes('email not confirmed')
 }

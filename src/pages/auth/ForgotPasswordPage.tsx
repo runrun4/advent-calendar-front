@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { toAuthErrorMessage } from '../../services/authErrors'
+import { useState, type FormEvent } from 'react'
+import { useCooldown } from '../../hooks/useCooldown'
+import { isEmailSendRateLimit, toAuthErrorMessage } from '../../services/authErrors'
 import { requestPasswordReset } from '../../services/authService'
 import './AuthPage.css'
 
@@ -20,13 +21,7 @@ export function ForgotPasswordPage({ onGoLogin }: ForgotPasswordPageProps) {
   const [emailError, setEmailError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [isSent, setIsSent] = useState(false)
-  const [cooldown, setCooldown] = useState(0)
-
-  useEffect(() => {
-    if (cooldown <= 0) return
-    const timer = window.setTimeout(() => setCooldown((c) => c - 1), 1000)
-    return () => window.clearTimeout(timer)
-  }, [cooldown])
+  const { remaining: cooldown, start: startCooldown } = useCooldown()
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -46,8 +41,15 @@ export function ForgotPasswordPage({ onGoLogin }: ForgotPasswordPageProps) {
       await requestPasswordReset(email)
       // 登録の有無に関わらず同じ表示にする(アカウントの存在を漏らさない)
       setIsSent(true)
-      setCooldown(RESEND_COOLDOWN_SECONDS)
+      startCooldown(RESEND_COOLDOWN_SECONDS)
     } catch (error) {
+      // 宛先ごとの頻度制限は登録済みのアドレスにだけ返るので、
+      // 画面では送信済みと同じ表示にする(アカウントの有無を漏らさない)
+      if (isEmailSendRateLimit(error)) {
+        setIsSent(true)
+        startCooldown(RESEND_COOLDOWN_SECONDS)
+        return
+      }
       setFormError(toAuthErrorMessage(error, 'メールの送信に失敗しました'))
     } finally {
       setIsSubmitting(false)
