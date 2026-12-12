@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import {
   Camera,
   ChevronLeft,
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { BoardCanvas } from '../../components/board/BoardCanvas'
 import { useBoard } from '../../hooks/useBoard'
+import { useSignedUrlRefresh } from '../../hooks/useSignedUrlRefresh'
 import { ApiError } from '../../services/apiClient'
 import { uploadBestShot } from '../../services/bestShotStorage'
 import {
@@ -77,7 +78,16 @@ export function StickerCollectionPage({
     boardEdited,
     isLoading: isBoardLoading,
     error: boardError,
+    refreshBoard,
   } = useBoard(eventId, refreshKey)
+
+  // 署名URLの期限切れ対策。読み込み中表示を出さずに一覧だけ差し替える。
+  const refreshBestShots = useSignedUrlRefresh(
+    useCallback(async () => {
+      const response = await getEventBestShots(eventId)
+      setBestShots(response.shots ?? [])
+    }, [eventId]),
+  )
 
   useEffect(() => {
     if (boardEdited) {
@@ -269,6 +279,7 @@ export function StickerCollectionPage({
               orientation={serverOrientation ?? boardOrientation}
               items={boardItems}
               ariaLabel="イベントボードの内容"
+              onImageError={refreshBoard}
             />
           ) : isBoardEmpty ? (
             <button
@@ -310,6 +321,7 @@ export function StickerCollectionPage({
                     src={shot.imageUrl}
                     alt={`${shot.user.displayName}のベストショット`}
                     className="event-board__best-shot-image"
+                    onError={refreshBestShots}
                   />
                 ) : (
                   <div
