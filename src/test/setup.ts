@@ -46,3 +46,25 @@ if (!('DOMPoint' in globalThis)) {
     configurable: true,
   })
 }
+
+/**
+ * jsdom は window.matchMedia を実装していない。SplashScreen などが呼ぶため、
+ * 「どのクエリにも一致しない」最小の代替を補う(各テストで上書き可能)。
+ */
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string): MediaQueryList =>
+      ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList,
+  })
+}
