@@ -20,7 +20,14 @@ vi.mock('./services/userApi', () => ({
   getMe: vi.fn().mockRejectedValue(new Error('no backend in test')),
   mergeMeIntoUser: vi.fn(),
 }))
-vi.mock('./pages/app/AppHome', () => ({ AppHome: () => <div>app-home</div> }))
+vi.mock('./pages/app/AppHome', () => ({
+  AppHome: ({ onLoggedOut }: { onLoggedOut: () => void }) => (
+    <div>
+      app-home
+      <button onClick={onLoggedOut}>テスト用ログアウト</button>
+    </div>
+  ),
+}))
 
 function open(url: string) {
   leaveRecoveryRoute()
@@ -183,6 +190,39 @@ describe('App: パスワード再設定', () => {
     // ログイン画面を離れて戻っても、完了の案内は再表示されない
     await user.click(screen.getByRole('button', { name: /パスワードを忘れた方/ }))
     await user.click(await screen.findByRole('button', { name: /ログインに戻る/ }))
+    expect(await screen.findByLabelText('メールアドレス')).toBeInTheDocument()
+    expect(screen.queryByText('新しいパスワードでログインしてください')).not.toBeInTheDocument()
+  })
+
+  it('再設定完了の案内は、ログインしてログアウトした後にログイン画面へ戻っても再表示されない', async () => {
+    open('/auth/reset-password#access_token=x&type=recovery')
+    authMock.getSession.mockResolvedValue(recovered)
+    authMock.getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+    authMock.updateUser.mockResolvedValue({
+      data: { user: { id: 'u1', email: 'a@example.com', user_metadata: { is_setup_complete: true } } },
+      error: null,
+    })
+    authMock.signOut.mockResolvedValue({ error: null })
+    authMock.signInWithPassword.mockResolvedValue({
+      data: { user: { id: 'u1', email: 'a@example.com', user_metadata: { is_setup_complete: true } }, session: null },
+      error: null,
+    })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.type(await screen.findByLabelText('新しいパスワード'), 'password1')
+    await user.type(screen.getByLabelText('新しいパスワード(確認)'), 'password1')
+    await user.click(screen.getByRole('button', { name: /パスワードを更新/ }))
+    expect(await screen.findByText('新しいパスワードでログインしてください')).toBeInTheDocument()
+
+    // ログインしても案内は消えない(ログイン画面を離れていないため)。アプリ本体へ進む
+    await user.type(screen.getByLabelText('メールアドレス'), 'a@example.com')
+    await user.type(screen.getByLabelText('パスワード'), 'password1')
+    await user.click(screen.getByRole('button', { name: 'ログイン →' }))
+    expect(await screen.findByText('app-home')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'テスト用ログアウト' }))
+
     expect(await screen.findByLabelText('メールアドレス')).toBeInTheDocument()
     expect(screen.queryByText('新しいパスワードでログインしてください')).not.toBeInTheDocument()
   })
